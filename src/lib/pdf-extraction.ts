@@ -1,5 +1,3 @@
-import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
-
 export type PdfReadErrorCode = "invalid" | "scanned" | "unreadable";
 
 export class PdfReadError extends Error {
@@ -29,6 +27,9 @@ export async function extractPdfText(file: File): Promise<ExtractedPdf> {
     throw new PdfReadError("invalid", "This file does not appear to be a valid PDF.");
   }
 
+  const pdfWorkerUrl = await import("pdfjs-dist/build/pdf.worker.min.mjs?url").then(
+    (worker) => worker.default,
+  );
   const pdfjs = await import("pdfjs-dist");
   pdfjs.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
   const loadingTask = pdfjs.getDocument({ data });
