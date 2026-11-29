@@ -28,3 +28,7 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+## Suno AI boundary
+
+- Keep Suno document Q&A in a TanStack server function and send extracted PDF text only when the user asks a question, because PDFs stay local and the selected built-in AI credential must remain server-side.

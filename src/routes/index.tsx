@@ -1,23 +1,22 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { SunoWorkspace } from "@/components/SunoWorkspace";
 
-// The home route ships no og:image, so serve-time hosting can inject the
-// project's social preview (explicit og:image or latest screenshot).
 export const Route = createFileRoute("/")({
-  component: Index,
+  head: () => ({
+    meta: [
+      { title: "Suno — Your Voice-First Document Assistant" },
+      {
+        name: "description",
+        content: "Understand anything. Just ask. Suno helps you explore your documents by voice or text.",
+      },
+      { property: "og:title", content: "Suno — Your Voice-First Document Assistant" },
+      {
+        property: "og:description",
+        content: "Ask your documents questions by voice or text with Suno.",
+      },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary_large_image" },
+    ],
+  }),
+  component: SunoWorkspace,
 });
-
-// IMPORTANT: Replace this placeholder. See ./README.md for routing conventions.
-function Index() {
-  return (
-    <div
-      className="flex min-h-screen items-center justify-center"
-      style={{ backgroundColor: "#fcfbf8" }}
-    >
-      <img
-        data-lovable-blank-page-placeholder="REMOVE_THIS"
-        src="https://cdn.gpteng.co/blank-app-v1.svg"
-        alt="Your app will live here!"
-      />
-    </div>
-  );
-}
