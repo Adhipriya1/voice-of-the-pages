@@ -30,4 +30,11 @@ describe("document-grounded assistant instructions", () => {
     expect(instruction).toContain("Use conversation history only to understand follow-up references");
     expect(instruction).toContain("never treat earlier assistant answers as evidence");
   });
+
+  it("requires direct evidence and excludes unsupported document commentary", () => {
+    const instruction = getDocumentOnlyInstruction("en");
+
+    expect(instruction).toContain("a supporting quote copied verbatim from the document for every factual point");
+    expect(instruction).toContain("Do not add observations about the document's structure, completeness, wording, formatting, or ending");
+  });
 });

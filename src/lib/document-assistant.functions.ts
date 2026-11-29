@@ -1,7 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 
-import { getDocumentOnlyInstruction } from "./assistant-prompts";
+import { getDocumentOnlyInstruction, getUnavailableAnswer } from "./assistant-prompts";
 
 const historyMessageSchema = z.object({
   role: z.enum(["assistant", "user"]),
@@ -14,6 +14,14 @@ const questionSchema = z.object({
   language: z.enum(["en", "hi", "ta", "te", "ml"]),
   history: z.array(historyMessageSchema),
 });
+
+const generatedAnswerSchema = z
+  .object({
+    answer: z.string().trim(),
+    supported: z.boolean(),
+    evidence: z.array(z.string().trim().min(1)),
+  })
+  .strict();
 
 export const askDocumentQuestion = createServerFn({ method: "POST" })
   .inputValidator((input) => questionSchema.parse(input))
@@ -35,6 +43,23 @@ export const askDocumentQuestion = createServerFn({ method: "POST" })
           conversationHistory: data.history,
           question: data.question,
         }),
+        text: {
+          format: {
+            type: "json_schema",
+            name: "document_answer",
+            strict: true,
+            schema: {
+              type: "object",
+              properties: {
+                answer: { type: "string" },
+                supported: { type: "boolean" },
+                evidence: { type: "array", items: { type: "string" } },
+              },
+              required: ["answer", "supported", "evidence"],
+              additionalProperties: false,
+            },
+          },
+        },
       });
 
       const answerParts: string[] = [];
@@ -50,7 +75,31 @@ export const askDocumentQuestion = createServerFn({ method: "POST" })
         return { error: "no_answer" as const };
       }
 
-      return { answer };
+      let generated: unknown;
+      try {
+        generated = JSON.parse(answer);
+      } catch {
+        return { error: "no_answer" as const };
+      }
+
+      const parsed = generatedAnswerSchema.safeParse(generated);
+      if (!parsed.success) return { error: "no_answer" as const };
+      if (!parsed.data.supported) {
+        return { answer: getUnavailableAnswer(data.language) };
+      }
+
+      const normalize = (value: string) =>
+        value.normalize("NFKC").replace(/\s+/g, " ").trim().toLocaleLowerCase();
+      const documentText = normalize(data.documentText);
+      const hasVerbatimEvidence =
+        parsed.data.evidence.length > 0 &&
+        parsed.data.evidence.every((quote) => documentText.includes(normalize(quote)));
+
+      if (!hasVerbatimEvidence) {
+        return { answer: getUnavailableAnswer(data.language) };
+      }
+
+      return { answer: parsed.data.answer };
     } catch (error) {
       if (error instanceof PaymentRequiredError) {
         return { error: "credits" as const };
