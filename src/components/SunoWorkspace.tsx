@@ -116,6 +116,8 @@ export function SunoWorkspace() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const recognitionRef = useRef<RecognitionInstance | null>(null);
   const conversationEndRef = useRef<HTMLDivElement>(null);
+  const answerRequestRef = useRef(0);
+  const pdfReadRequestRef = useRef(0);
 
   useEffect(() => {
     conversationEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
@@ -123,7 +125,9 @@ export function SunoWorkspace() {
 
   useEffect(
     () => () => {
-      recognitionRef.current?.stop();
+      const recognition = recognitionRef.current;
+      recognitionRef.current = null;
+      recognition?.stop();
       if (typeof window !== "undefined" && "speechSynthesis" in window) {
         window.speechSynthesis.cancel();
       }
@@ -133,24 +137,33 @@ export function SunoWorkspace() {
 
   async function loadPdf(file: File | null) {
     if (!file) return;
+    stopListening();
+    const readRequest = ++pdfReadRequestRef.current;
+    answerRequestRef.current += 1;
+    setIsSending(false);
     setIsReadingPdf(true);
     setFileError(null);
     setChatError(null);
     setDocument(null);
     setMessages([]);
+    stopAnswer();
 
     try {
       const extracted = await extractPdfText(file);
+      if (readRequest !== pdfReadRequestRef.current) return;
       setDocument(extracted);
     } catch (error) {
+      if (readRequest !== pdfReadRequestRef.current) return;
       setFileError(
         error instanceof PdfReadError
           ? error.message
           : "Suno could not read this PDF. Please try another copy.",
       );
     } finally {
-      setIsReadingPdf(false);
-      if (fileInputRef.current) fileInputRef.current.value = "";
+      if (readRequest === pdfReadRequestRef.current) {
+        setIsReadingPdf(false);
+        if (fileInputRef.current) fileInputRef.current.value = "";
+      }
     }
   }
 
@@ -165,35 +178,46 @@ export function SunoWorkspace() {
   }
 
   function clearDocument() {
+    stopListening();
+    answerRequestRef.current += 1;
+    pdfReadRequestRef.current += 1;
     setDocument(null);
     setMessages([]);
     setFileError(null);
     setChatError(null);
+    setVoiceError(null);
     setDraft("");
+    setIsReadingPdf(false);
+    setIsSending(false);
+    if (fileInputRef.current) fileInputRef.current.value = "";
+    stopAnswer();
   }
 
   function clearConversation() {
+    stopListening();
     setMessages([]);
     setChatError(null);
     setDraft("");
-    setActiveSpeechId(null);
-    setIsSpeechPaused(false);
-    if (typeof window !== "undefined" && "speechSynthesis" in window) {
-      window.speechSynthesis.cancel();
-    }
+    stopAnswer();
   }
 
   function selectLanguage(value: string) {
     if (!isAppLanguage(value)) return;
     setLanguage(value);
     setVoiceError(null);
-    if (isListening) recognitionRef.current?.stop();
+    stopListening();
+  }
+
+  function stopListening() {
+    const recognition = recognitionRef.current;
+    recognitionRef.current = null;
+    recognition?.stop();
+    setIsListening(false);
   }
 
   function startListening() {
-    if (isListening) {
-      recognitionRef.current?.stop();
-      setIsListening(false);
+    if (recognitionRef.current) {
+      stopListening();
       return;
     }
 
@@ -210,6 +234,7 @@ export function SunoWorkspace() {
     recognition.interimResults = true;
     recognition.continuous = true;
     recognition.onresult = (event) => {
+      if (recognitionRef.current !== recognition) return;
       let transcript = "";
       for (let index = 0; index < event.results.length; index += 1) {
         transcript += event.results[index]?.[0]?.transcript ?? "";
@@ -217,16 +242,40 @@ export function SunoWorkspace() {
       setDraft([startingText, transcript.trim()].filter(Boolean).join(" "));
     };
     recognition.onerror = (event) => {
-      const message =
-        event.error === "not-allowed" || event.error === "service-not-allowed"
-          ? "Allow microphone access in your browser to use voice input."
-          : event.error === "audio-capture"
-            ? "No microphone was found. You can type your question instead."
-            : "Voice input stopped. You can continue by typing your question.";
-      setVoiceError(message);
+      if (recognitionRef.current !== recognition) return;
+      recognitionRef.current = null;
+      setIsListening(false);
+      switch (event.error) {
+        case "aborted":
+          // Cancellation is a normal end, not a microphone failure.
+          return;
+        case "no-speech":
+          setVoiceError("No speech was detected. Tap the microphone and try speaking again.");
+          return;
+        case "not-allowed":
+          setVoiceError("Microphone access was blocked. Allow it in your browser’s site settings, then try again. If you are using the embedded preview, open Suno in a new tab.");
+          return;
+        case "service-not-allowed":
+          setVoiceError("Your browser blocked its speech-recognition service. Open Suno in a new tab in Chrome or Edge and try again.");
+          return;
+        case "audio-capture":
+          setVoiceError("No microphone is available. Connect one and check your device’s microphone permissions, then try again.");
+          return;
+        case "network":
+          setVoiceError("Your browser could not connect to its speech-recognition service. Check your internet connection and tap the microphone to retry. You can also try Chrome or Edge.");
+          return;
+        case "language-not-supported":
+          setVoiceError("Your browser’s voice input does not support the selected language. Try another language or type your question.");
+          return;
+        default:
+          setVoiceError("Voice input could not finish. Tap the microphone to retry, or type your question.");
+      }
+    };
+    recognition.onend = () => {
+      if (recognitionRef.current !== recognition) return;
+      recognitionRef.current = null;
       setIsListening(false);
     };
-    recognition.onend = () => setIsListening(false);
     recognitionRef.current = recognition;
     setVoiceError(null);
 
@@ -234,6 +283,7 @@ export function SunoWorkspace() {
       recognition.start();
       setIsListening(true);
     } catch {
+      recognitionRef.current = null;
       setVoiceError("The microphone could not start. Check browser permissions and try again.");
       setIsListening(false);
     }
@@ -274,9 +324,14 @@ export function SunoWorkspace() {
     setIsSpeechPaused(true);
   }
 
+  function resumeAnswer(message: ChatMessage) {
+    if (activeSpeechId !== message.id || !("speechSynthesis" in window)) return;
+    window.speechSynthesis.resume();
+    setIsSpeechPaused(false);
+  }
+
   function stopAnswer() {
-    if (!("speechSynthesis" in window)) return;
-    window.speechSynthesis.cancel();
+    if ("speechSynthesis" in window) window.speechSynthesis.cancel();
     setActiveSpeechId(null);
     setIsSpeechPaused(false);
   }
@@ -290,10 +345,13 @@ export function SunoWorkspace() {
       return;
     }
 
+    stopListening();
+    const answerRequest = ++answerRequestRef.current;
+    const userMessageId = newId();
     const history = messages.map(({ role, text }) => ({ role, text }));
     setMessages((current) => [
       ...current,
-      { id: newId(), role: "user", text: question },
+      { id: userMessageId, role: "user", text: question },
     ]);
     setDraft("");
     setChatError(null);
@@ -309,7 +367,9 @@ export function SunoWorkspace() {
         },
       });
 
+      if (answerRequest !== answerRequestRef.current) return;
       if ("error" in result) {
+        setMessages((current) => current.filter((message) => message.id !== userMessageId));
         setDraft(question);
         setChatError(getAiFailureMessage(result.error));
         return;
@@ -320,12 +380,14 @@ export function SunoWorkspace() {
         { id: newId(), role: "assistant", text: result.answer },
       ]);
     } catch {
+      if (answerRequest !== answerRequestRef.current) return;
+      setMessages((current) => current.filter((message) => message.id !== userMessageId));
       setDraft(question);
       setChatError(
         "Suno couldn’t reach the built-in AI. Your question is ready to try again.",
       );
     } finally {
-      setIsSending(false);
+      if (answerRequest === answerRequestRef.current) setIsSending(false);
     }
   }
 
@@ -554,6 +616,7 @@ export function SunoWorkspace() {
                   isSpeechPaused={isSpeechPaused}
                   onPlay={() => playAnswer(message)}
                   onPause={() => pauseAnswer(message)}
+                  onResume={() => resumeAnswer(message)}
                   onStop={stopAnswer}
                 />
               ))
@@ -671,6 +734,7 @@ function MessageBubble({
   isSpeechPaused,
   onPlay,
   onPause,
+  onResume,
   onStop,
 }: {
   message: ChatMessage;
@@ -678,6 +742,7 @@ function MessageBubble({
   isSpeechPaused: boolean;
   onPlay: () => void;
   onPause: () => void;
+  onResume: () => void;
   onStop: () => void;
 }) {
   if (message.role === "user") {
@@ -710,8 +775,8 @@ function MessageBubble({
             className="h-8 px-2 text-xs"
             aria-label={isActive && isSpeechPaused ? "Resume answer" : "Pause answer"}
             title={isActive && isSpeechPaused ? "Resume answer" : "Pause answer"}
-            disabled={!isActive || isSpeechPaused}
-            onClick={isActive && isSpeechPaused ? onPlay : onPause}
+            disabled={!isActive}
+            onClick={isActive && isSpeechPaused ? onResume : onPause}
           >
             <Pause aria-hidden="true" /> {isActive && isSpeechPaused ? "Resume" : "Pause"}
           </Button>
